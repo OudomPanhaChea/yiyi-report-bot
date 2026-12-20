@@ -572,6 +572,14 @@ export class Repository {
     );
   }
 
+  async getUnrecognized(shopId: number, id: number): Promise<UnrecognizedMessage | undefined> {
+    const row = await this.#db.first<UnrecognizedMessage>(
+      `SELECT ${UNRECOGNIZED_COLUMNS} FROM unrecognized_messages WHERE id = ? AND shop_id = ?`,
+      [id, shopId],
+    );
+    return row ?? undefined;
+  }
+
   async resolveUnrecognized(shopId: number, id: number, userId: number, note: string): Promise<boolean> {
     const result = await this.#db.run(
       `UPDATE unrecognized_messages SET status = 'RESOLVED', resolved_by = ?, resolved_note = ?, resolved_at = ?

@@ -32,8 +32,8 @@ describe("report commands are owner-only", () => {
   it("/today answers the shop owner, in private or in the shop's groups", async () => {
     const h = await withPayment();
     await h.send(privateMessage({ fromId: OWNER, text: "/today" }));
-    expect(h.lastText()).toContain("DAILY SHOP INCOME");
-    expect(h.lastText()).toContain("🏦 <b>ABA BANK</b>\nUSD 0.00\nKHR 19,000");
+    expect(h.lastText()).toContain("Daily income");
+    expect(h.lastText()).toContain("<b>ABA</b> · 1 payment\n៛19,000");
     await h.send(groupCommand(REPORT_GROUP, OWNER, "/today"));
     expect(h.callsTo("sendMessage").at(-1)?.payload.chat_id).toBe(REPORT_GROUP);
   });
@@ -50,7 +50,7 @@ describe("report commands are owner-only", () => {
     const h = await withPayment();
     await h.send(privateMessage({ fromId: OTHER_OWNER, text: "/today" }));
     expect(h.lastText()).toContain("Other Shop");
-    expect(h.lastText()).toContain("NET INCOME</b>\nUSD 0.00\nKHR 0");
+    expect(h.lastText()).toContain("Net income</b>\n<b>$0.00</b>\n<b>៛0</b>");
   });
 
   it("navigation buttons move through time and switch bank", async () => {
@@ -63,7 +63,7 @@ describe("report commands are owner-only", () => {
     expect(buttons).toContain("r:1:day:2026-12-20:ACLEDA");
 
     await h.send(buttonTap(OWNER, OWNER, "r:1:month:2026-12-01:ALL"));
-    expect(h.callsTo("editMessageText").at(-1)?.payload.text).toContain("MONTHLY SHOP INCOME");
+    expect(h.callsTo("editMessageText").at(-1)?.payload.text).toContain("Monthly income");
   });
 
   it("report buttons can't be used to peek at another shop", async () => {
@@ -77,9 +77,9 @@ describe("report commands are owner-only", () => {
     const h = await withPayment();
     for (const [command, expected] of [
       ["/aba", "ABA only"],
-      ["/week", "WEEKLY SHOP INCOME"],
+      ["/week", "Weekly income"],
       ["/year", "By month"],
-      ["/summary", "SUMMARY"],
+      ["/summary", "Summary"],
       ["/report 2026-12", "December 2026"],
       ["/report 2026-12-01 2026-12-20 acleda", "1 – 20 December 2026"],
       ["/report nonsense", "I don't understand"],
@@ -127,21 +127,21 @@ describe("manual controls", () => {
     await h.send(privateMessage({ fromId: OWNER, text: "/refund #1 $1" }));
     expect(h.lastText()).toContain("the refund must be in KHR");
     await h.send(privateMessage({ fromId: OWNER, text: "/refund #1 20000" }));
-    expect(h.lastText()).toContain("At most KHR 14,000");
+    expect(h.lastText()).toContain("Only ៛14,000 of #1");
     await h.send(privateMessage({ fromId: OWNER, text: "/refund #1" }));
     await h.send(privateMessage({ fromId: OWNER, text: "/refund #1" }));
-    expect(h.lastText()).toContain("already been fully refunded");
+    expect(h.lastText()).toContain("already fully refunded");
 
     await h.send(privateMessage({ fromId: OWNER, text: "/today" }));
-    expect(h.lastText()).toContain("↩️ Refunds (2): KHR 19,000");
-    expect(h.lastText()).toContain("NET INCOME</b>\nUSD 0.00\nKHR 0");
+    expect(h.lastText()).toContain("Refunds (2): −៛19,000");
+    expect(h.lastText()).toContain("Net income</b>\n<b>$0.00</b>\n<b>៛0</b>");
   });
 
   it("/adjust corrects a transaction and keeps the history", async () => {
     const h = await withPayment();
     await h.send(privateMessage({ fromId: OWNER, text: "/adjust #1 amount 20000 bank typo" }));
     expect(h.lastText()).toContain("#1 updated");
-    expect(h.lastText()).toContain("KHR 20,000");
+    expect(h.lastText()).toContain("៛20,000");
     await h.send(privateMessage({ fromId: OWNER, text: "/adjust #1 type transfer" }));
     await h.send(privateMessage({ fromId: OWNER, text: "/adjust #1" }));
     expect(h.lastText()).toContain("History");
@@ -153,7 +153,7 @@ describe("manual controls", () => {
   it("/adjust can't reach another shop's transaction", async () => {
     const h = await withPayment();
     await h.send(privateMessage({ fromId: OTHER_OWNER, text: "/adjust #1 void" }));
-    expect(h.lastText()).toContain("#1 was not found");
+    expect(h.lastText()).toContain("Transaction #1 not found");
     expect((await h.repo.getTransaction(SHOP, 1))?.status).toBe("SUCCESS");
   });
 
@@ -163,10 +163,29 @@ describe("manual controls", () => {
     await h.send(groupMessage({ chatId: ABA_GROUP, fromId: ABA_BOT, isBot: true, text: "Something unusual from the bank" }));
     await h.send(privateMessage({ fromId: OWNER, text: "/review" }));
     expect(h.lastText()).toContain("Something unusual from the bank");
-    const [added, dismiss] = buttonsOf(h.callsTo("sendMessage").at(-1)?.payload);
+    const [count, dismiss] = buttonsOf(h.callsTo("sendMessage").at(-1)?.payload);
+    expect(count).toBe("rev:1:1:count");
     expect(dismiss).toBe("rev:1:1:dismiss");
-    await h.send(buttonTap(OWNER, OWNER, added!));
-    expect(h.lastText()).toContain("Nothing to review");
+    // No amount in it: "Count it" explains instead of recording anything.
+    await h.send(buttonTap(OWNER, OWNER, count!));
+    expect(String(h.callsTo("answerCallbackQuery").at(-1)?.payload.text)).toContain("can't find an amount");
+    await h.send(buttonTap(OWNER, OWNER, dismiss!));
+    expect(h.lastText()).toContain("All clear");
+  });
+
+  it("/review: Count it records the payment straight from the message", async () => {
+    const h = createHarness();
+    await h.connectGroups();
+    // Worded like money going out, so it isn't counted on its own; the owner says it is income.
+    await h.send(groupMessage({ chatId: ABA_GROUP, fromId: ABA_BOT, isBot: true, text: VERIFIED_ABA_KHR }));
+    await h.send(groupMessage({ chatId: ABA_GROUP, fromId: ABA_BOT, isBot: true, text: "Transferred to YIYI SHOP: 7,500 KHR" }));
+    await h.send(privateMessage({ fromId: OWNER, text: "/review" }));
+    const [count] = buttonsOf(h.callsTo("sendMessage").at(-1)?.payload);
+    await h.send(buttonTap(OWNER, OWNER, count!));
+    expect(String(h.callsTo("answerCallbackQuery").at(-1)?.payload.text)).toContain("Counted: ៛7,500");
+    expect(h.lastText()).toContain("All clear");
+    const all = await h.repo.listTransactions({ shopId: SHOP, from: "2026-12-20", to: "2026-12-20" });
+    expect(all.map((t) => t.amountMinor).sort()).toEqual([1900000, 750000].sort());
   });
 
   it("/settings toggles weekly and monthly reports and manages own accounts", async () => {
@@ -174,7 +193,7 @@ describe("manual controls", () => {
     await h.send(privateMessage({ fromId: OWNER, text: "/settings own add sok dara" }));
     expect(h.lastText()).toContain("• SOK DARA");
     await h.send(buttonTap(OWNER, OWNER, "set:1:weekly"));
-    expect(h.lastText()).toContain("Weekly report (Sunday 11:59 PM): ✅ on");
+    expect(h.lastText()).toContain("Weekly, Sunday 11:59 PM: on");
     expect((await h.repo.getSettings(SHOP))["report.weekly"]).toBe("true");
 
     // Money from an own account is now recorded as a transfer, not income.
@@ -201,7 +220,7 @@ describe("/export", () => {
     expect(file.filename).toBe("test-shop_income_2026-12.xlsx");
     const bytes = (await file.toRaw()) as Uint8Array;
     expect(bytes[0]).toBe(0x50); // "PK": a ZIP/XLSX file
-    expect(String(doc?.caption)).toContain("Net income: USD 0.00 · KHR 19,000");
+    expect(String(doc?.caption)).toContain("Net income: <b>៛19,000</b>");
     expect(String(doc?.caption)).toContain("1 transaction");
     expect(h.callsTo("deleteMessage")).toHaveLength(1);
   });
@@ -211,7 +230,8 @@ describe("/export", () => {
     await h.send(privateMessage({ fromId: OWNER, text: "/export 2026-12-01 2026-12-20 aba" }));
     expect((documentOf(h)?.document as InputFile).filename).toBe("test-shop_income_2026-12-01_to_2026-12-20_aba.xlsx");
     await h.send(privateMessage({ fromId: OWNER, text: "/export tomorrow" }));
-    expect(h.lastText()).toContain("/export 2026-11");
+    expect(h.lastText()).toContain("I don't understand");
+    expect(h.lastText()).toContain("/export 2026-12");
   });
 
   it("tells the owner when a period has no transactions", async () => {

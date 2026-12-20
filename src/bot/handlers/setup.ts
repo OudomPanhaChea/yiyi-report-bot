@@ -10,13 +10,14 @@ import {
 import { isBotOwner } from "../../shared/config.ts";
 import type { Shop } from "../../shared/types.ts";
 import { escapeHtml, log, safeErrorMessage } from "../../shared/utils.ts";
-import { BOT_OWNER_COMMANDS, SHOP_COMMANDS } from "../commands/list.ts";
+import { BOT_OWNER_COMMANDS, exampleDates, HELP_SECTIONS, SHOP_COMMANDS } from "../commands/list.ts";
+import { today } from "../../shared/period.ts";
 import { authorizeCallback, bestEffort, HTML, notifyShop, shopPicker, type BotDeps } from "../context.ts";
 
 const ROLE_LABEL: Record<GroupRole, string> = {
   ABA: "ABA payments group",
   ACLEDA: "ACLEDA payments group",
-  REPORT: "report group",
+  REPORT: "Report group",
 };
 
 const GROUP_TYPES = new Set(["group", "supergroup"]);
@@ -24,20 +25,21 @@ const IN_CHAT = new Set(["member", "administrator", "creator", "restricted"]);
 
 function roleKeyboard(shopId: number, connected: boolean): InlineKeyboard {
   const keyboard = new InlineKeyboard()
-    .text("🏦 ABA payments", `setup:${shopId}:ABA`)
-    .text("🏦 ACLEDA payments", `setup:${shopId}:ACLEDA`)
+    .text("ABA payments", `setup:${shopId}:ABA`)
+    .text("ACLEDA payments", `setup:${shopId}:ACLEDA`)
     .row()
-    .text("📊 Reports", `setup:${shopId}:REPORT`)
-    .text("✖️ Cancel", `setup:${shopId}:cancel`);
-  if (connected) keyboard.row().text("🔌 Disconnect this group", `setup:${shopId}:disconnect`);
-  return keyboard;
+    .text("Daily reports", `setup:${shopId}:REPORT`)
+    .row();
+  if (connected) keyboard.text("Disconnect group", `setup:${shopId}:disconnect`);
+  return keyboard.text("Cancel", `setup:${shopId}:cancel`);
 }
 
 function rolePrompt(shop: Shop): string {
   return (
-    `👋 <b>What should I use this group for?</b>\nShop: 🏪 ${escapeHtml(shop.name)}\n\n` +
-    "• <b>ABA / ACLEDA payments</b>: the group where that bank's bot posts payment notifications.\n" +
-    "• <b>Reports</b>: the group where I send the daily income report."
+    `<b>Set up this group</b>\nShop: ${escapeHtml(shop.name)}\n\n` +
+    "What is this group for?\n" +
+    "• <b>ABA / ACLEDA payments</b> – the bank's bot posts payment alerts here\n" +
+    "• <b>Daily reports</b> – I post the income report here every night"
   );
 }
 
@@ -60,11 +62,11 @@ export function registerSetupHandlers(bot: Bot, deps: BotDeps): void {
     }
     const shops = await shopsFor(repo, config, userId);
     if (shops.length === 0) {
-      await api.sendMessage(chatId, "There is no shop yet. The bot owner can create one with /newshop in a private chat with me.");
+      await api.sendMessage(chatId, "No shop exists yet. The bot owner can create one by sending /newshop to me in a private chat.");
     } else if (shops.length === 1) {
       await api.sendMessage(chatId, rolePrompt(shops[0]!), { ...HTML, reply_markup: roleKeyboard(shops[0]!.id, false) });
     } else {
-      await api.sendMessage(chatId, "👋 <b>Which shop is this group for?</b>", { ...HTML, reply_markup: shopPicker(shops, "setupshop") });
+      await api.sendMessage(chatId, "<b>Set up this group</b>\nWhich shop is it for?", { ...HTML, reply_markup: shopPicker(shops, "setupshop") });
     }
   }
 
@@ -87,15 +89,15 @@ export function registerSetupHandlers(bot: Bot, deps: BotDeps): void {
     const connected = await findShopForGroup(repo, chat.id);
     if (wasIn && before.status !== "administrator" && after.status === "administrator") {
       if (connected && connected.roles.some((r) => r !== "REPORT")) {
-        await ctx.api.sendMessage(chat.id, "✅ Thanks, I'm an admin now, so I can see the bank bot's notifications.");
+        await ctx.api.sendMessage(chat.id, "✅ I'm an admin now, so I can read the bank bot's payment alerts.");
       }
       return;
     }
 
     if (wasIn && !isIn && connected) {
       log.warn("removed_from_group", { chatId: chat.id, shopId: connected.shopId });
-      const roles = connected.roles.map((r) => ROLE_LABEL[r]).join(" and ");
-      await notifyShop(ctx.api, deps, connected.shopId, `⚠️ I was removed from the ${roles}. Add me back and send /setup there.`);
+      const roles = connected.roles.map((r) => ROLE_LABEL[r].replace("Report", "report")).join(" and ");
+      await notifyShop(ctx.api, deps, connected.shopId, `⚠️ I was removed from the ${roles}. Add me back, then send /setup in that group.`);
     }
   });
 
@@ -131,8 +133,8 @@ export function registerSetupHandlers(bot: Bot, deps: BotDeps): void {
     }
     if (choice === "disconnect") {
       await disconnectGroup(repo, shopId, chat.id, ctx.from.id);
-      await ctx.answerCallbackQuery({ text: "Disconnected" });
-      await ctx.editMessageText("🔌 This group is no longer connected to the shop. I won't read or report anything here.");
+      await ctx.answerCallbackQuery({ text: "Group disconnected" });
+      await ctx.editMessageText("This group is disconnected. I won't read or post anything here.\nSend /setup to connect it again.");
       return;
     }
     if ((await assignGroup(repo, shopId, choice, chat.id, ctx.from.id)) === "other_shop") {
@@ -140,7 +142,7 @@ export function registerSetupHandlers(bot: Bot, deps: BotDeps): void {
       return;
     }
     log.info("group_assigned", { chatId: chat.id, shopId, role: choice, by: ctx.from.id });
-    await ctx.answerCallbackQuery({ text: "Saved ✅" });
+    await ctx.answerCallbackQuery({ text: "Saved" });
     await ctx.editMessageText(await groupChecklist(ctx.api, chat.id, choice), HTML);
   });
 
@@ -154,10 +156,10 @@ export function registerSetupHandlers(bot: Bot, deps: BotDeps): void {
     if (!(await isKnownUser(repo, config, ctx.from.id))) {
       const setupMode = config.botOwnerIds.length === 0;
       await ctx.reply(
-        `Your Telegram user ID is <code>${ctx.from.id}</code>.\n\n` +
+        `Your Telegram ID: <code>${ctx.from.id}</code>\n\n` +
           (setupMode
-            ? "Setup mode: put this number in <b>BOT_OWNER_IDS</b> and deploy again, then send /start."
-            : "This is a private shop bot. To use it for your shop, ask the bot owner for an invite link."),
+            ? "<b>Setup mode</b>\nAdd this ID to <b>BOT_OWNER_IDS</b>, deploy again, then send /start."
+            : "This is a private bot for shop owners. To use it, ask the bot owner for an invite link."),
         HTML,
       );
       return;
@@ -167,19 +169,35 @@ export function registerSetupHandlers(bot: Bot, deps: BotDeps): void {
 
   bot.command("help", async (ctx) => {
     if (!(await isKnownUser(repo, config, ctx.from?.id))) return;
-    const list = [...SHOP_COMMANDS, ...(isBotOwner(config, ctx.from?.id) ? BOT_OWNER_COMMANDS : [])];
-    await ctx.reply(
-      `<b>Commands</b>\n${list.map((c) => `/${c.command}: ${c.description}`).join("\n")}\n\n` +
-        "<b>Examples</b>\n" +
-        "<code>/report 2026-12-05</code> · <code>/report 2026-11</code> · <code>/report 2026-12-01 2026-12-15 aba</code>\n" +
-        "<code>/export</code> · <code>/export 2026-11</code> · <code>/export 2026-12-01 2026-12-15</code>\n" +
-        "<code>/add 12.50 usd aba lunch order</code>\n" +
-        "<code>/refund #12</code> · <code>/adjust #12</code>\n\n" +
-        "<b>Missed payment?</b> Forward the bank's notification to me here and I'll record it " +
-        "(duplicates are ignored automatically).",
-      HTML,
-    );
+    await ctx.reply(helpText(isBotOwner(config, ctx.from?.id), today(deps.now())), HTML);
   });
+}
+
+function helpText(botOwner: boolean, todayDate: string): string {
+  const available = [...SHOP_COMMANDS, ...(botOwner ? BOT_OWNER_COMMANDS : [])];
+  const byName = new Map(available.map((c) => [c.command, c]));
+  const listed = new Set(HELP_SECTIONS.flatMap((s) => s.commands));
+  const sections = [
+    ...HELP_SECTIONS.map((s) => ({ title: s.title, commands: s.commands.flatMap((name) => byName.get(name) ?? []) })),
+    { title: "More", commands: available.filter((c) => !listed.has(c.command)) },
+  ].filter((s) => s.commands.length > 0);
+
+  const ex = exampleDates(todayDate);
+  return [
+    "<b>Help</b>",
+    ...sections.flatMap((s) => ["", `<b>${s.title}</b>`, ...s.commands.map((c) => `/${c.command} – ${c.description}`)]),
+    "",
+    "<b>Examples</b>",
+    `<code>/report ${ex.day}</code> – one day`,
+    `<code>/report ${ex.month}</code> – a month`,
+    `<code>/report ${ex.rangeFrom} ${ex.rangeTo} aba</code> – date range, ABA only`,
+    `<code>/export ${ex.month}</code> – Excel file for a month`,
+    "<code>/add 12.50 usd aba lunch order</code> – add income",
+    "<code>/refund #12</code> · <code>/adjust #12</code> – fix transaction #12",
+    "",
+    "<b>Missed a payment?</b>",
+    "Forward the bank's notification to me here. Duplicates are ignored.",
+  ].join("\n");
 }
 
 async function joinShop(ctx: Context, deps: BotDeps, code: string): Promise<void> {
@@ -194,27 +212,27 @@ async function joinShop(ctx: Context, deps: BotDeps, code: string): Promise<void
       log.info("shop_joined", { shopId: result.shop.id, userId: from.id, already: result.status === "already_owner" });
       await ctx.reply(
         result.status === "joined"
-          ? `🎉 You are now an owner of 🏪 <b>${escapeHtml(result.shop.name)}</b>.`
-          : `You are already an owner of 🏪 <b>${escapeHtml(result.shop.name)}</b>.`,
+          ? `🎉 Welcome! You're now an owner of <b>${escapeHtml(result.shop.name)}</b>.`
+          : `You're already an owner of <b>${escapeHtml(result.shop.name)}</b>.`,
         HTML,
       );
       if (result.status === "joined") {
         for (const ownerId of deps.config.botOwnerIds) {
           await bestEffort("notify_bot_owner", () =>
-            ctx.api.sendMessage(ownerId, `👤 ${escapeHtml(name ?? String(from.id))} joined 🏪 ${escapeHtml(result.shop.name)} as owner.`, HTML),
+            ctx.api.sendMessage(ownerId, `👤 <b>${escapeHtml(name ?? String(from.id))}</b> joined <b>${escapeHtml(result.shop.name)}</b> as an owner.`, HTML),
           );
         }
       }
       await sendStatus(ctx, deps);
       return;
     case "used":
-      await ctx.reply("This invite link has already been used. Ask the bot owner for a new one.");
+      await ctx.reply("This invite link was already used. Ask the bot owner for a new one.");
       return;
     case "expired":
       await ctx.reply("This invite link has expired. Ask the bot owner for a new one.");
       return;
     case "invalid":
-      await ctx.reply("This invite link is not valid.");
+      await ctx.reply("This invite link isn't valid. Check that you opened the full link, or ask the bot owner for a new one.");
       return;
   }
 }
@@ -245,10 +263,10 @@ async function sendStatus(ctx: Context, deps: BotDeps): Promise<void> {
     lines.push(
       "👑 <b>Bot owner</b>",
       configured
-        ? "✅ My Telegram settings are ready (I can read group messages and bank bots)"
+        ? "✅ Telegram settings are ready"
         : "⚠️ I couldn't update my Telegram settings. In @BotFather → your bot → Bot Settings, " +
           "turn Group Privacy <b>off</b> and Bot-to-Bot Communication <b>on</b>.",
-      `Shops: ${shops.length} · /shops · /newshop`,
+      `${shops.length} shop${shops.length === 1 ? "" : "s"} · /shops to manage · /newshop to add one`,
       "",
     );
   }
@@ -257,18 +275,27 @@ async function sendStatus(ctx: Context, deps: BotDeps): Promise<void> {
   if (shop) {
     const { groups } = await loadSettings(deps.repo, shop.id);
     const line = (role: GroupRole, missing: string) =>
-      groups[role] !== undefined ? `✅ ${ROLE_LABEL[role]} connected` : `⬜ ${ROLE_LABEL[role]}: ${missing}`;
+      groups[role] !== undefined ? `✅ ${ROLE_LABEL[role]}` : `⬜ ${ROLE_LABEL[role]} – ${missing}`;
+    const allConnected = groups.ABA !== undefined && groups.ACLEDA !== undefined;
     lines.push(
-      `🏪 <b>${escapeHtml(shop.name)}</b>${choices.length > 1 ? " (switch with /shop)" : ""}`,
-      line("ABA", "not connected yet"),
-      line("ACLEDA", "not connected yet"),
-      line("REPORT", "optional; without it I send reports to the owners privately"),
+      `🏪 <b>${escapeHtml(shop.name)}</b>${choices.length > 1 ? " · switch with /shop" : ""}`,
+      line("ABA", "not connected"),
+      line("ACLEDA", "not connected"),
+      line("REPORT", "optional, reports come to you privately"),
       "",
-      "<b>To connect a group:</b> add me to it, make me an <b>admin</b>, then tap the button I post there.",
-      "Then try /today. All commands: /help",
     );
+    if (!allConnected) {
+      lines.push(
+        "<b>Connect a group</b>",
+        "1. Add me to the group",
+        "2. Make me an admin",
+        "3. Tap the button I post there",
+        "",
+      );
+    }
+    lines.push("Try /today, or /help for all commands.");
   } else if (choices.length > 1) {
-    lines.push("Pick a shop to work on:");
+    lines.push("Choose a shop to work on:");
     await ctx.reply(lines.join("\n"), { ...HTML, reply_markup: shopPicker(choices) });
     return;
   } else if (!isBotOwner(deps.config, userId)) {
@@ -281,7 +308,7 @@ async function sendStatus(ctx: Context, deps: BotDeps): Promise<void> {
 
 async function groupChecklist(api: Api, chatId: number, role: GroupRole): Promise<string> {
   if (role === "REPORT") {
-    return "✅ <b>This is now the report group.</b>\nI'll send the daily income report here at 11:59 PM.";
+    return "✅ <b>Report group connected</b>\nI'll post the daily income report here at 11:59 PM.";
   }
 
   let isGroupAdmin = false;
@@ -295,18 +322,18 @@ async function groupChecklist(api: Api, chatId: number, role: GroupRole): Promis
   }
 
   return [
-    `✅ <b>This is now the ${ROLE_LABEL[role]}.</b>`,
+    `✅ <b>${ROLE_LABEL[role]} connected</b>`,
     "",
     "<b>Checklist</b>",
     isGroupAdmin
-      ? "✅ I am an admin here"
-      : "❌ I'm not an admin yet. Open the group's settings → Administrators → Add admin → choose me.",
+      ? "✅ I'm an admin here"
+      : "❌ I'm not an admin yet. Open the group settings → Administrators → Add admin → choose me.",
     readsAll
       ? "✅ I can read all messages"
-      : "⚠️ Group Privacy is on. The bot owner should send me /start privately (I'll turn it off), then remove me and add me back here.",
+      : "⚠️ I can't read all messages yet. The bot owner should send me /start privately, then remove me from this group and add me back.",
     "",
-    "<b>What happens next</b>",
-    "When the bank bot posts a payment here, I'll react 👍 once it is recorded.",
-    "No 👍 after a payment? Forward that notification to me privately and I'll record it.",
+    "<b>How it works</b>",
+    "I react 👍 to every payment I record.",
+    "No 👍 on a payment? Forward it to me privately and I'll record it.",
   ].join("\n");
 }

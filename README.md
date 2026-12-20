@@ -43,13 +43,18 @@ People with more than one shop switch between them with `/shop`. In a group, com
 apply to that group's shop.
 
 Safety rules:
-- Only the bank bot's messages count. The first bank bot seen in a group is remembered, and
-  messages from any other bot go to `/review`. People chatting in the group are ignored.
+- Only bots' messages count (a bank may post from more than one bot). People chatting in the
+  group are ignored. The first time a new bot's payment is counted, the shop owners get a private
+  notice so they can remove it if it isn't their bank's.
 - **Fallback:** if bank bot messages don't reach the bot, forward the notification to it
   privately (or inside the bank group). Only the shop owners' forwards are accepted, and
   duplicates are ignored.
-- Anything the bot can't read is never counted: it's stored for `/review` and the shop owners
-  get a private alert.
+- Every bank-bot message with an amount and a currency is counted, even in a format the bot has
+  never seen (a general reader finds the amount). Not counted: refunds, reversals, failed or
+  cancelled payments, withdrawals, money going out, balances, OTP codes and promotions.
+- Only a message with no readable amount, or a date far from when it was sent, goes to
+  `/review`, with a private alert. Waiting items are re-read automatically
+  before every report; **Count it** in `/review` records one straight from its text.
 - A group belongs to one shop; another shop can't take it over.
 - If a stranger adds the bot to a group, it leaves immediately.
 - Every manual change (add, refund, adjust, void, settings, owners) is kept in an audit log.
@@ -164,7 +169,8 @@ src/
     xlsx.ts, zip.ts    minimal .xlsx writer (built-in CompressionStream, no libraries)
   parsers/
     aba.parser.ts      ABA "៛19,000 paid by … Trx. ID: …" notifications
-    acleda.parser.ts   ACLEDA Khmer "លោកអ្នកបានទទួលប្រាក់ចំនួន … (Hash. …)" notifications
+    acleda.parser.ts   ACLEDA Khmer "លោកអ្នកបានទទួលប្រាក់ចំនួន … (Hash. …)" and "បានទទួល … លេខយោង …" notifications
+    generic.parser.ts  general reader for formats not seen yet: any "money received" message with an amount
     common.ts          Khmer digits, 12-hour clock, year inference, transfer detection
   shared/
     config.ts          environment validation (Zod)
@@ -191,7 +197,8 @@ tests/                 Vitest tests
 | Bank | Verified from a real message | Still assumed (not yet seen) |
 |---|---|---|
 | ABA | KHR (`៛`), English text, date without year, `Trx. ID` | USD (`$`), refunds/reversals |
-| ACLEDA | KHR (`រៀល`), Khmer text and digits, PM (`ល្ងាច`), `Hash.` | USD (`ដុល្លារ`), AM (`ព្រឹក`), refunds/reversals |
+| ACLEDA | KHR (`រៀល`), Khmer text and digits, PM (`ល្ងាច`), `Hash.`; short format with `លេខយោង` | USD (`ដុល្លារ`), AM (`ព្រឹក`), refunds/reversals |
 
-A notification that doesn't match is never counted: it goes to `/review`.
+A notification that matches neither is read by the general reader (amount + currency, Telegram
+time, labelled reference or a text fingerprint). Only if that fails too does it go to `/review`.
 Fixtures in `tests/parsers/fixtures.ts` keep the real formats but use fictional names and IDs.

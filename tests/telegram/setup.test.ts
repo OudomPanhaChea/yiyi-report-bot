@@ -27,7 +27,7 @@ describe("adding the bot to a group", () => {
     await h.send(botAddedToGroup(ABA_GROUP, OWNER));
     const [prompt] = h.callsTo("sendMessage");
     expect(prompt?.payload.chat_id).toBe(ABA_GROUP);
-    expect(prompt?.payload.text).toContain("What should I use this group for?");
+    expect(prompt?.payload.text).toContain("What is this group for?");
     expect(prompt?.payload.text).toContain("Test Shop");
     expect(buttonsOf(prompt?.payload)).toEqual(["setup:1:ABA", "setup:1:ACLEDA", "setup:1:REPORT", "setup:1:cancel"]);
   });
@@ -71,7 +71,7 @@ describe("setup buttons", () => {
 
     expect((await h.repo.getSettings(SHOP))["group.ABA"]).toBe(String(ABA_GROUP));
     const checklist = h.lastText();
-    expect(checklist).toContain("This is now the ABA payments group");
+    expect(checklist).toContain("ABA payments group connected");
     expect(checklist).toContain("I'm not an admin yet");
     expect(checklist).toContain("I can read all messages");
   });
@@ -123,7 +123,7 @@ describe("setup buttons", () => {
     await h.send(groupCommand(ABA_GROUP, STRANGER, "/setup"));
     expect(h.callsTo("sendMessage")).toHaveLength(0);
     await h.send(groupCommand(ABA_GROUP, OWNER, "/setup"));
-    expect(h.lastText()).toContain("What should I use this group for?");
+    expect(h.lastText()).toContain("What is this group for?");
   });
 
   it("follows the group when Telegram upgrades it to a supergroup", async () => {
@@ -152,7 +152,7 @@ describe("/start", () => {
     expect(h.callsTo("setMySettings")).toHaveLength(0);
     const status = h.lastText();
     expect(status).toContain("Test Shop");
-    expect(status).toContain("✅ ABA payments group connected");
+    expect(status).toContain("✅ ABA payments group");
     expect(status).toContain("⬜ ACLEDA payments group");
   });
 
@@ -183,8 +183,8 @@ describe("/start", () => {
     await h.send(privateMessage({ fromId: STRANGER, text: "/today" }));
     await h.send(privateMessage({ fromId: STRANGER, text: "hi" }));
     expect(h.callsTo("sendMessage").map((c) => c.payload.text)).toEqual([
-      "This is a private shop bot. Send /start to see your Telegram user ID.",
-      "This is a private shop bot. Send /start to see your Telegram user ID.",
+      "This is a private bot for shop owners. Send /start to see your Telegram ID.",
+      "This is a private bot for shop owners. Send /start to see your Telegram ID.",
     ]);
   });
 });
@@ -193,19 +193,19 @@ describe("shops and invite links (bot owner)", () => {
   it("creates a shop and an invite link that makes the person who opens it an owner", async () => {
     const h = createHarness();
     await h.send(privateMessage({ fromId: BOT_OWNER, text: "/newshop Yiyi Pharmacy" }));
-    expect(h.callsTo("sendMessage")[0]?.payload.text).toContain("Created 🏪 <b>Yiyi Pharmacy</b> (shop #3)");
+    expect(h.callsTo("sendMessage")[0]?.payload.text).toContain("Shop created: <b>Yiyi Pharmacy</b> (#3)");
     const link = /start=join_([A-Za-z0-9_-]+)/.exec(h.lastText());
     expect(link).not.toBeNull();
 
     const NEW_OWNER = 777;
     await h.send(privateMessage({ fromId: NEW_OWNER, text: `/start join_${link![1]}`, firstName: "Sokha" }));
     expect(await h.repo.isShopOwner(3, NEW_OWNER)).toBe(true);
-    expect(h.callsTo("sendMessage").some((c) => String(c.payload.text).includes("You are now an owner of 🏪 <b>Yiyi Pharmacy</b>"))).toBe(true);
-    expect(h.callsTo("sendMessage").some((c) => c.payload.chat_id === BOT_OWNER && String(c.payload.text).includes("Sokha joined"))).toBe(true);
+    expect(h.callsTo("sendMessage").some((c) => String(c.payload.text).includes("You're now an owner of <b>Yiyi Pharmacy</b>"))).toBe(true);
+    expect(h.callsTo("sendMessage").some((c) => c.payload.chat_id === BOT_OWNER && String(c.payload.text).includes("Sokha</b> joined"))).toBe(true);
 
     // The link works once only.
     await h.send(privateMessage({ fromId: STRANGER, text: `/start join_${link![1]}` }));
-    expect(h.lastText()).toContain("already been used");
+    expect(h.lastText()).toContain("already used");
     expect(await h.repo.isShopOwner(3, STRANGER)).toBe(false);
   });
 
@@ -232,7 +232,7 @@ describe("shops and invite links (bot owner)", () => {
   it("lets someone with several shops switch with /shop", async () => {
     const h = createHarness();
     await h.send(privateMessage({ fromId: BOT_OWNER, text: "/today" }));
-    expect(h.lastText()).toContain("Which shop?");
+    expect(h.lastText()).toContain("Choose a shop");
     await h.send(buttonTap(BOT_OWNER, BOT_OWNER, "shop:2"));
     expect(await h.repo.getCurrentShopId(BOT_OWNER)).toBe(2);
     await h.send(privateMessage({ fromId: BOT_OWNER, text: "/today" }));

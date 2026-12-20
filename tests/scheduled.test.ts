@@ -56,8 +56,8 @@ describe("runScheduledReports", () => {
     expect(first).toEqual({ reportDate: "2026-12-20", sent: 1, alreadyDone: 0, failed: 0 });
     const [report] = reportsSent(h);
     expect(report?.chat).toBe(REPORT_GROUP);
-    expect(report?.text).toContain("DAILY SHOP INCOME</b>\nSunday, 20 December 2026");
-    expect(report?.text).toContain("KHR 19,000");
+    expect(report?.text).toContain("Daily income</b>\nTest Shop · Sunday, 20 December 2026");
+    expect(report?.text).toContain("៛19,000");
     expect(h.callsTo("sendMessage")[0]?.payload.reply_markup).toBeDefined(); // ◀ / Excel buttons
 
     // The retries after midnight find nothing left to do.
@@ -76,7 +76,7 @@ describe("runScheduledReports", () => {
     const h = await shopWithPayment();
     await h.repo.saveSettings(SHOP, { "report.weekly": "true" }, OWNER, "test");
     await runScheduledReports(h.runtime(AT_2359), AT_2359);
-    expect(reportsSent(h).map((r) => r.text.split("\n")[0])).toEqual(["📊 <b>DAILY SHOP INCOME</b>", "📊 <b>WEEKLY SHOP INCOME</b>"]);
+    expect(reportsSent(h).map((r) => r.text.split("\n")[0])).toEqual(["📊 <b>Daily income</b>", "📊 <b>Weekly income</b>"]);
   });
 
   it("without a report group, sends the report to the shop owners privately", async () => {

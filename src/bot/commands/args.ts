@@ -85,7 +85,10 @@ export function parseManualEntry(text: string, todayDate: string): { ok: true; e
   }
 
   const missing = [!amountMinor && "amount", !currency && "currency (usd/khr)", !bank && "bank (aba/acleda)"].filter(Boolean);
-  if (missing.length > 0) return { ok: false, error: `Missing ${missing.join(", ")}.` };
+  if (missing.length > 0) {
+    const list = missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(", ")} and ${missing.at(-1)}`;
+    return { ok: false, error: `Missing ${list}.` };
+  }
   const finalDate = date ?? todayDate;
   if (finalDate > todayDate) return { ok: false, error: "The date can't be in the future." };
   return { ok: true, entry: { bank: bank!, currency: currency!, amountMinor: amountMinor!, date: finalDate, note: note.join(" ") || null } };

@@ -1,6 +1,7 @@
 import { Api, GrammyError, type InlineKeyboard } from "grammy";
 import { readConfig, type Runtime } from "./app.ts";
 import { HTML } from "./bot/context.ts";
+import { catchUpReviews } from "./bot/handlers/notifications.ts";
 import { formatReport, reportKeyboard } from "./bot/formatters/report.formatter.ts";
 import { Repository, type DeliveryKey, type ReportKind } from "./database/repository.ts";
 import { buildReport } from "./services/report.service.ts";
@@ -78,6 +79,7 @@ async function sendShopReports(api: Api, repo: Repository, shop: Shop, date: str
   const settings = await loadSettings(repo, shop.id);
   // A shop that never connected a bank group has nothing to report yet.
   if (settings.groups.ABA === undefined && settings.groups.ACLEDA === undefined) return;
+  await catchUpReviews(api, repo, shop.id);
   const owners = (await repo.listOwners(shop.id)).map((o) => o.userId);
   const reportGroup = settings.groups.REPORT;
 
@@ -95,7 +97,7 @@ async function sendShopReports(api: Api, repo: Repository, shop: Shop, date: str
       fallBack = outcome === "blocked";
     }
     if (!fallBack) continue;
-    const note = reportGroup !== undefined ? "⚠️ I couldn't post in the report group (removed, or not allowed to send messages?), so here it is privately.\n\n" : "";
+    const note = reportGroup !== undefined ? "⚠️ I couldn't post in the report group, so I'm sending the report here. Check that I'm still in the group and allowed to send messages.\n\n" : "";
     for (const ownerId of owners) count(summary, await send(ownerId, note + text));
   }
 }

@@ -39,7 +39,7 @@ export function createBot(deps: BotDeps, options: BotOptions): Bot {
   bot.use(async (ctx, next) => {
     if (ctx.chat?.type !== "private" || ctx.message?.text?.startsWith("/start")) return next();
     if (await isKnownUser(deps.repo, deps.config, ctx.from?.id)) return next();
-    if (ctx.message) await ctx.reply("This is a private shop bot. Send /start to see your Telegram user ID.");
+    if (ctx.message) await ctx.reply("This is a private bot for shop owners. Send /start to see your Telegram ID.");
     else if (ctx.callbackQuery) await ctx.answerCallbackQuery();
   });
 
@@ -51,7 +51,7 @@ export function createBot(deps: BotDeps, options: BotOptions): Bot {
   registerManageHandlers(bot, deps);
 
   bot.on("message", async (ctx) => {
-    if (ctx.chat.type === "private") await ctx.reply("Send /help to see what I can do.");
+    if (ctx.chat.type === "private") await ctx.reply("I didn't understand that. Send /help to see what I can do.");
   });
   bot.on("callback_query", (ctx) => ctx.answerCallbackQuery());
 

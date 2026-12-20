@@ -33,7 +33,7 @@ describe("parseManualEntry", () => {
   });
 
   it("says what is missing", () => {
-    expect(parseManualEntry("12.50", TODAY)).toEqual({ ok: false, error: "Missing currency (usd/khr), bank (aba/acleda)." });
+    expect(parseManualEntry("12.50", TODAY)).toEqual({ ok: false, error: "Missing currency (usd/khr) and bank (aba/acleda)." });
   });
 
   it("refuses future dates", () => {

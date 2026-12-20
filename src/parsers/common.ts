@@ -65,6 +65,8 @@ export function withInferredYear(
   return best;
 }
 
+export const IMPLAUSIBLE_TIME_REASON = "date in the message is far from when it was sent";
+
 const MAX_CLOCK_DIFFERENCE_MS = 36 * 60 * 60 * 1000;
 
 /** A notification time far from its Telegram send time almost certainly means a misread date. */
@@ -89,7 +91,7 @@ export function finish(
   options: ParseOptions,
 ): ParseResult {
   if (parsedTime && !isPlausibleTime(parsedTime, options.receivedAt)) {
-    return { ok: false, reason: "date in the message is far from when it was sent" };
+    return { ok: false, reason: IMPLAUSIBLE_TIME_REASON };
   }
   return {
     ok: true,

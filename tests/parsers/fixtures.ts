@@ -23,3 +23,7 @@ export const VERIFIED_ACLEDA_KHR =
 
 export const ASSUMED_ACLEDA_USD_MORNING =
   "លោកអ្នកបានទទួលប្រាក់ចំនួន 12.50 ដុល្លារ  ពីឈ្មោះ CHAN SOPHEA ធនាគារ ABA Bank តាមការស្កេន  KHQR ថ្ងៃទី ២០ ធ្នូ ២០២៦ ម៉ោង ០៩:១៥ព្រឹក នៅ YIYI SHOP , STAND:0000000001 (Hash. 5e6f7a8b).";
+
+/** ACLEDA's short format (layout verified 20 Dec 2026 from a real message; name, phone and numbers are fictional). */
+export const VERIFIED_ACLEDA_SHORT_KHR =
+  "បានទទួល 6,000 រៀល ពី 012***3456 CHAN SOPHEA, ថ្ងៃទី២០ ធ្នូ ២០២៦, ០២:២៦ល្ងាច, លេខយោង 12345678901, នៅ YIYI SHOP STAND: 0000000001.";

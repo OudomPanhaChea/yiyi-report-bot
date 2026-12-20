@@ -96,14 +96,14 @@ describe("buildReport", () => {
   it("formats the daily report like the requested example", async () => {
     const repo = await seededRepo();
     const text = formatReport(await buildReport(repo, 1, periodFor("day", TODAY), undefined, TODAY));
-    expect(text).toContain("📊 <b>DAILY SHOP INCOME</b>\nSunday, 20 December 2026");
-    expect(text).toContain("🏦 <b>ABA BANK</b>\nUSD 825.50\nKHR 200,000");
-    expect(text).toContain("🏦 <b>ACLEDA BANK</b>\nUSD 420.00\nKHR 150,000");
-    expect(text).toContain("💰 <b>TOTAL</b>\nUSD 1,245.50\nKHR 350,000");
-    expect(text).toContain("Transactions: 5");
-    expect(text).toContain("✅ <b>NET INCOME</b>\nUSD 1,245.50\nKHR 350,000");
-    expect(text).toContain("📈 vs yesterday: USD +24.6% · KHR new");
-    expect(text).toContain("🔁 Own-account transfers (not income): 1");
+    expect(text).toContain("📊 <b>Daily income</b>\nTest Shop · Sunday, 20 December 2026");
+    expect(text).toContain("<b>ABA</b> · 3 payments\n$825.50 · ៛200,000");
+    expect(text).toContain("<b>ACLEDA</b> · 2 payments\n$420.00 · ៛150,000");
+    expect(text).not.toContain("Total received"); // only shown when refunds make it differ from net
+    expect(text).toContain("✅ <b>Net income</b>\n<b>$1,245.50</b>\n<b>៛350,000</b>");
+    expect(text).toContain("5 payments");
+    expect(text).toContain("Compared with yesterday: USD +24.6% · KHR new");
+    expect(text).toContain("1 own-account transfer not counted as income");
     expect(text).not.toContain("9,999.99"); // transfer amount never shown as income
   });
 });

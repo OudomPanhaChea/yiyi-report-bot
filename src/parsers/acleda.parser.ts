@@ -12,9 +12,15 @@ import { finish, normalizeText, to24Hour, type NotificationParser } from "./comm
  *   "You have received 9,000 riel from CHAN SOPHEA (ABA Bank) by scanning KHQR
  *    on 20 December 2026 at 02:26 PM at YIYI SHOP ... (Hash. 1a2b3c4d)"
  *
+ * A second, shorter format (seen 20 Dec 2026, e.g. for transfers by phone number):
+ *
+ *   បានទទួល 6,000 រៀល ពី 012***3456 CHAN SOPHEA, ថ្ងៃទី២០ ធ្នូ ២០២៦, ០២:២៦ល្ងាច, លេខយោង 12345678901, នៅ YIYI SHOP STAND: 0000000001.
+ *
+ *   "Received 6,000 riel from 012***3456 CHAN SOPHEA, 20 December 2026, 02:26 PM, reference 12345678901, at YIYI SHOP"
+ *
  * - Date and time use Khmer digits; "ល្ងាច" = PM. "ព្រឹក" = AM (assumed, not yet seen in a real sample).
  * - "រៀល" = KHR. "ដុល្លារ" = USD (assumed, not yet seen in a real sample).
- * - "Hash." is the reference used for duplicate detection.
+ * - "Hash." (long format) or "លេខយោង" (short format) is the reference used for duplicate detection.
  * Anything that doesn't match goes to /review instead of being counted.
  */
 
@@ -26,11 +32,13 @@ const MONTHS: Record<string, number> = {
 /** Period words that unambiguously mean AM or PM. Others (e.g. "យប់", night) fall back to Telegram time. */
 const PM_BY_PERIOD: Record<string, boolean> = { ព្រឹក: false, រសៀល: true, ល្ងាច: true };
 
-const AMOUNT = /ទទួលប្រាក់ចំនួន\s*(\d[\d,]*(?:\.\d{1,2})?)\s*(រៀល|ដុល្លារ|KHR|USD)/;
-const CUSTOMER = /ពីឈ្មោះ\s+(.+?)\s+(?:ធនាគារ|តាម|ថ្ងៃទី)/;
-const DATE = /ថ្ងៃទី\s*(\d{1,2})\s+(\S+?)\s+(\d{4})/;
-const TIME = /ម៉ោង\s*(\d{1,2}):(\d{2})\s*(ព្រឹក|រសៀល|ល្ងាច)?/;
-const REFERENCE = /\bHash\.\s*([0-9A-Za-z]+)/;
+const AMOUNT = /(?:ទទួលប្រាក់ចំនួន|បានទទួល)\s*(\d[\d,]*(?:\.\d{1,2})?)\s*(រៀល|ដុល្លារ|KHR|USD)/;
+const CUSTOMER_LONG = /ពីឈ្មោះ\s+(.+?)\s+(?:ធនាគារ|តាម|ថ្ងៃទី)/;
+/** Short format: "ពី 012***3456 NAME, ថ្ងៃទី…" — the masked phone or account number is skipped. */
+const CUSTOMER_SHORT = /ពី\s+(?:[\d*xX-]{4,}\s+)?([^,]+?)\s*,\s*ថ្ងៃទី/;
+const DATE = /ថ្ងៃទី\s*(\d{1,2})\s*([^\s\d,]+)\s*(\d{4})/;
+const TIME = /(?:ម៉ោង\s*|,\s*)(\d{1,2}):(\d{2})\s*(ព្រឹក|រសៀល|ល្ងាច)?/;
+const REFERENCE = /(?:\bHash\.|លេខយោង)\s*:?\s*([0-9A-Za-z]+)/;
 
 export const parseAcleda: NotificationParser = (text, options) => {
   const message = normalizeText(text);
@@ -42,7 +50,7 @@ export const parseAcleda: NotificationParser = (text, options) => {
   if (amountMinor === undefined || amountMinor <= 0) return { ok: false, reason: "amount could not be read" };
 
   const reference = REFERENCE.exec(message)?.[1];
-  if (!reference) return { ok: false, reason: "no Hash reference found" };
+  if (!reference) return { ok: false, reason: "no Hash or លេខយោង reference found" };
 
   let parsedTime: Date | undefined;
   const date = DATE.exec(message);
@@ -56,7 +64,7 @@ export const parseAcleda: NotificationParser = (text, options) => {
   }
 
   return finish(
-    { currency, amountMinor, reference, customerName: CUSTOMER.exec(message)?.[1]?.trim() || null },
+    { currency, amountMinor, reference, customerName: (CUSTOMER_LONG.exec(message) ?? CUSTOMER_SHORT.exec(message))?.[1]?.trim() || null },
     parsedTime,
     options,
   );

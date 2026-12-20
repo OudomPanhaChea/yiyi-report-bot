@@ -67,13 +67,14 @@ describe("bank notifications in the bank groups", () => {
     const h = createHarness();
     await h.connectGroups();
     await h.send(groupMessage({ chatId: ACLEDA_GROUP, fromId: ACLEDA_BOT, isBot: true, text: VERIFIED_ACLEDA_KHR, date: "2026-12-20T07:26:05Z" }));
-    // An ABA-format message in the ACLEDA group is not accepted as ACLEDA income.
+    // An ABA-format message from the ACLEDA bank bot is still money received in the ACLEDA account.
     await h.send(groupMessage({ chatId: ACLEDA_GROUP, fromId: ACLEDA_BOT, isBot: true, text: VERIFIED_ABA_KHR }));
 
     const all = await h.repo.listTransactions({ shopId: SHOP, from: "2026-12-20", to: "2026-12-20" });
-    expect(all).toHaveLength(1);
-    expect(all[0]).toMatchObject({ bank: "ACLEDA", amountMinor: 900000, reference: "1a2b3c4d" });
-    expect((await h.repo.listOpenUnrecognized(SHOP)).total).toBe(1);
+    expect(all).toHaveLength(2);
+    expect(all.every((t) => t.bank === "ACLEDA")).toBe(true);
+    expect(all[0]).toMatchObject({ amountMinor: 900000, reference: "1a2b3c4d" });
+    expect((await h.repo.listOpenUnrecognized(SHOP)).total).toBe(0);
   });
 
   it("never records the same update twice when Telegram retries it", async () => {
@@ -95,18 +96,24 @@ describe("bank notifications in the bank groups", () => {
     expect(h.callsTo("sendMessage").at(-1)?.payload.text).toContain("Already recorded as <b>#1</b>");
   });
 
-  it("remembers the bank bot and refuses payments from a different bot", async () => {
+  it("counts payments from every bot in the bank group, and tells the owner about a new one", async () => {
     const h = createHarness();
     await h.connectGroups();
     await h.send(abaFromBankBot());
     expect((await h.repo.getSettings(SHOP))["bank_bot.ABA"]).toBe(String(ABA_BOT));
+    expect(h.callsTo("sendMessage").some((c) => c.payload.chat_id === OWNER)).toBe(false);
 
-    const impostor = VERIFIED_ABA_KHR.replace("100000000000001", "100000000000099");
-    await h.send(abaFromBankBot({ fromId: OTHER_BOT, text: impostor }));
-    expect(await h.transactionCount()).toBe(1);
-    const review = await h.repo.listOpenUnrecognized(SHOP);
-    expect(review.items[0]?.reason).toContain("not the ABA bank bot");
-    expect(h.callsTo("sendMessage").some((c) => c.payload.chat_id === OWNER)).toBe(true);
+    const second = VERIFIED_ABA_KHR.replace("100000000000001", "100000000000099");
+    await h.send(abaFromBankBot({ fromId: OTHER_BOT, text: second }));
+    expect(await h.transactionCount()).toBe(2);
+    expect((await h.repo.getSettings(SHOP))["bank_bot.ABA"]).toBe(`${ABA_BOT},${OTHER_BOT}`);
+    const notice = h.callsTo("sendMessage").find((c) => c.payload.chat_id === OWNER);
+    expect(String(notice?.payload.text)).toContain("New bot in your ABA group");
+
+    // Only the first time.
+    await h.send(abaFromBankBot({ fromId: OTHER_BOT, text: second.replace("100000000000099", "100000000000098") }));
+    expect(await h.transactionCount()).toBe(3);
+    expect(h.callsTo("sendMessage").filter((c) => c.payload.chat_id === OWNER)).toHaveLength(1);
   });
 
   it("ignores people chatting in the bank group, even if they type a payment", async () => {
@@ -149,7 +156,7 @@ describe("bank notifications in the bank groups", () => {
     expect(review.items[0]?.text).toContain("refunded");
     const alerts = h.callsTo("sendMessage").filter((c) => c.payload.chat_id === OWNER);
     expect(alerts).toHaveLength(1);
-    expect(alerts[0]?.payload.text).toContain("NOT counted");
+    expect(alerts[0]?.payload.text).toContain("ABA payment not counted");
     expect(h.callsTo("setMessageReaction")[0]?.payload.reaction).toEqual([{ type: "emoji", emoji: "🤔" }]);
   });
 
@@ -181,21 +188,29 @@ describe("forwarding fallback (if bot-to-bot messages don't arrive)", () => {
     await h.send(privateMessage({ fromId: OWNER, text: VERIFIED_ACLEDA_KHR, forwardedFrom: { botId: ACLEDA_BOT, date: "2026-12-20T07:26:05Z" } }));
     const [tx] = await h.repo.listTransactions({ shopId: SHOP, from: "2026-12-20", to: "2026-12-20" });
     expect(tx).toMatchObject({ bank: "ACLEDA", amountMinor: 900000 });
-    expect(h.callsTo("sendMessage")[0]?.payload.text).toContain("Recorded ACLEDA payment <b>#1</b>: KHR 9,000");
+    expect(h.callsTo("sendMessage")[0]?.payload.text).toContain("Payment recorded #1</b> · ACLEDA · ៛9,000");
   });
 
   it("tells the owner when a private forward can't be read", async () => {
     const h = createHarness();
     await h.send(privateMessage({ fromId: OWNER, text: "some other message", forwardedFrom: { botId: ABA_BOT, date: "2026-12-20T07:00:00Z" } }));
     expect(await h.transactionCount()).toBe(0);
-    expect(h.callsTo("sendMessage")[0]?.payload.text).toContain("couldn't read this");
+    expect(h.callsTo("sendMessage")[0]?.payload.text).toContain("can't tell which bank");
+  });
+
+  it("records a privately forwarded notification in a new format, using the bot it came from", async () => {
+    const h = createHarness();
+    await h.connectGroups();
+    await h.send(abaFromBankBot()); // ABA_BOT is now known as an ABA payment bot
+    await h.send(privateMessage({ fromId: OWNER, text: "New format: you got 8,000 KHR from a customer", forwardedFrom: { botId: ABA_BOT, date: "2026-12-20T07:00:00Z" } }));
+    expect(h.lastText()).toContain("Payment recorded #2</b> · ABA · ៛8,000");
   });
 
   it("does not accept private forwards from strangers", async () => {
     const h = createHarness();
     await h.send(privateMessage({ fromId: STRANGER, text: VERIFIED_ABA_KHR, forwardedFrom: { botId: ABA_BOT, date: "2026-12-20T07:52:04Z" } }));
     expect(await h.transactionCount()).toBe(0);
-    expect(h.callsTo("sendMessage")[0]?.payload.text).toContain("This is a private shop bot.");
+    expect(h.callsTo("sendMessage")[0]?.payload.text).toContain("This is a private bot for shop owners.");
   });
 });
 

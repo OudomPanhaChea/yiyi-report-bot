@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseAcleda } from "../../src/parsers/acleda.parser.ts";
 import type { ParseOptions } from "../../src/parsers/common.ts";
-import { ASSUMED_ACLEDA_USD_MORNING, VERIFIED_ABA_KHR, VERIFIED_ACLEDA_KHR } from "./fixtures.ts";
+import { ASSUMED_ACLEDA_USD_MORNING, VERIFIED_ABA_KHR, VERIFIED_ACLEDA_KHR, VERIFIED_ACLEDA_SHORT_KHR } from "./fixtures.ts";
 
 // Sent a few seconds after 02:26 PM Phnom Penh time (07:26 UTC) on 20 Dec 2026.
 const options: ParseOptions = { receivedAt: new Date("2026-12-20T07:26:05Z"), ownAccountNames: [] };
@@ -17,6 +17,21 @@ describe("ACLEDA parser", () => {
         reference: "1a2b3c4d",
         customerName: "CHAN SOPHEA",
         transactionAt: "2026-12-20T07:26:00.000Z", // ០២:២៦ល្ងាច = 02:26 PM in Phnom Penh
+        timeSource: "message",
+      },
+    });
+  });
+
+  it("parses the short format (បានទទួល … លេខយោង …)", () => {
+    expect(parseAcleda(VERIFIED_ACLEDA_SHORT_KHR, options)).toEqual({
+      ok: true,
+      value: {
+        type: "PAYMENT",
+        currency: "KHR",
+        amountMinor: 600000,
+        reference: "12345678901",
+        customerName: "CHAN SOPHEA", // masked phone number skipped
+        transactionAt: "2026-12-20T07:26:00.000Z",
         timeSource: "message",
       },
     });

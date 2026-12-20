@@ -1,4 +1,5 @@
-import type { Bot, Context } from "grammy";
+import type { Api, Bot, Context } from "grammy";
+import type { Repository } from "../../database/repository.ts";
 import type { Message } from "grammy/types";
 import { canManageShop, currentShop } from "../../services/access.service.ts";
 import {
@@ -6,12 +7,13 @@ import {
   findShopForGroup,
   loadSettings,
   migrateGroupId,
+  type ShopSettings,
   rememberBankBot,
 } from "../../services/settings.service.ts";
-import { detectBank, ingestNotification, type IngestOutcome } from "../../services/transaction.service.ts";
-import { formatMoney } from "../../shared/money.ts";
+import { detectBank, ingestNotification, retryOpenReviews, type IngestOutcome } from "../../services/transaction.service.ts";
+import { money } from "../formatters/money.ts";
 import type { Bank } from "../../shared/types.ts";
-import { escapeHtml, log } from "../../shared/utils.ts";
+import { escapeHtml, log, safeErrorMessage } from "../../shared/utils.ts";
 import { bestEffort, HTML, notifyShop, RetryableError, type BotDeps } from "../context.ts";
 
 /**
@@ -61,28 +63,45 @@ export function registerNotificationHandlers(bot: Bot, deps: BotDeps): void {
 
     if (!from.is_bot) return; // people chatting in the group
 
+    // Every bot in a bank group is read: a bank may post from more than one bot. Only shop owners
+    // can add bots to their groups, and owners are told the first time a new bot's payment counts.
     const settings = await guarded(() => loadSettings(repo, shopId));
-    const knownBankBot = settings.bankBots[bank];
-    if (knownBankBot !== undefined && knownBankBot !== from.id) {
-      const outcome = await guarded(async (): Promise<IngestOutcome> => {
-        const stored = await repo.addUnrecognized({
-          shopId, bank, chatId: ctx.chat.id, messageId: message.message_id, text,
-          reason: `sent by bot ${from.id}, not the ${bank} bank bot this group normally uses`,
-        });
-        return { kind: "unrecognized", reason: "sent by an unexpected bot", isNew: stored === "inserted" };
-      });
-      log.warn("unexpected_bot_message", { shopId, bank, botId: from.id, chatId: ctx.chat.id });
-      await afterIngest(ctx, deps, shopId, bank, outcome);
-      return;
-    }
-
     const outcome = await ingest(deps, shopId, bank, ctx.chat.id, message.message_id, text, message.date, settings.ownAccountNames);
-    if (outcome.kind === "recorded" && knownBankBot === undefined) {
+    const known = settings.bankBots[bank];
+    if (outcome.kind === "recorded" && !known.includes(from.id)) {
       await guarded(() => rememberBankBot(repo, shopId, bank, from.id));
-      log.info("bank_bot_remembered", { shopId, bank, botId: from.id });
+      log.info("bank_bot_remembered", { shopId, bank, botId: from.id, count: known.length + 1 });
+      if (known.length > 0) {
+        const name = escapeHtml([from.first_name, from.username ? `(@${from.username})` : ""].filter(Boolean).join(" "));
+        await notifyShop(
+          ctx.api,
+          deps,
+          shopId,
+          `ℹ️ <b>New bot in your ${bank} group</b>\n${name} posted a payment of ${money(outcome.transaction.amountMinor, outcome.transaction.currency)} and it was counted.\n\n` +
+            "If this isn't your bank's bot, remove it from the group and void the payment with " +
+            `<code>/adjust #${outcome.transaction.id} void</code>.`,
+        );
+      }
     }
     await afterIngest(ctx, deps, shopId, bank, outcome);
   });
+}
+
+/**
+ * Records whatever in /review can be read now, and swaps the 🤔 reaction on those messages for 👍.
+ * Runs before reports so they always include every readable payment. Never throws.
+ */
+export async function catchUpReviews(api: Api, repo: Repository, shopId: number): Promise<void> {
+  try {
+    const own = (await loadSettings(repo, shopId)).ownAccountNames;
+    for (const t of await retryOpenReviews(repo, shopId, own)) {
+      if (t.chatId === null || t.messageId === null) continue;
+      const [chatId, messageId] = [t.chatId, t.messageId];
+      await bestEffort("react", () => api.setMessageReaction(chatId, messageId, [{ type: "emoji", emoji: "👍" }]));
+    }
+  } catch (error) {
+    log.warn("review_catch_up_failed", { shopId, error: safeErrorMessage(error) });
+  }
 }
 
 /** Database failures while recording must make Telegram retry the update. */
@@ -123,7 +142,7 @@ async function afterIngest(ctx: Context, deps: BotDeps, shopId: number, bank: Ba
     ctx.api,
     deps,
     shopId,
-    `⚠️ <b>An ${bank} notification was NOT counted</b>\nReason: ${escapeHtml(outcome.reason)}\n\nOpen /review to check it.`,
+    `⚠️ <b>${bank} payment not counted</b>\nReason: ${escapeHtml(outcome.reason)}\n\nSend /review to check it.`,
   );
 }
 
@@ -132,30 +151,50 @@ async function handlePrivateForward(ctx: Context, message: Message, text: string
   if (userId === undefined) return;
   const { shop, choices } = await currentShop(deps.repo, deps.config, userId);
   if (!shop) {
-    await ctx.reply(choices.length > 1 ? "Pick a shop with /shop first, then forward the notification again." : "You don't have a shop yet.");
+    await ctx.reply(choices.length > 1 ? "Choose a shop with /shop first, then forward the notification again." : "You don't have a shop yet.");
     return;
   }
   const originalDate = message.forward_origin?.date ?? message.date;
   const settings = await guarded(() => loadSettings(deps.repo, shop.id));
-  const bank = detectBank(text, { receivedAt: new Date(originalDate * 1000), ownAccountNames: settings.ownAccountNames });
+  const bank = bankOfForward(message, text, settings, new Date(originalDate * 1000));
   if (!bank) {
-    await ctx.reply("I couldn't read this as an ABA or ACLEDA payment notification, so nothing was recorded.");
+    await ctx.reply(
+      "I can't tell which bank this is from, so nothing was recorded. Forward it inside your ABA or ACLEDA group instead and I'll count it there.",
+    );
     return;
   }
   const outcome = await ingest(deps, shop.id, bank, message.chat.id, message.message_id, text, originalDate, settings.ownAccountNames);
   await ctx.reply(describeOutcome(bank, outcome), HTML);
 }
 
+/**
+ * Which bank a privately forwarded notification belongs to, in this order:
+ * the bot it was forwarded from (if it posts in one of the shop's bank groups), a known bank format,
+ * or the shop's only bank group.
+ */
+function bankOfForward(message: Message, text: string, settings: ShopSettings, receivedAt: Date): Bank | undefined {
+  const origin = message.forward_origin;
+  if (origin?.type === "user") {
+    const fromBot = (Object.keys(settings.bankBots) as Bank[]).find((b) => settings.bankBots[b].includes(origin.sender_user.id));
+    if (fromBot) return fromBot;
+  }
+  const byFormat = detectBank(text, { receivedAt, ownAccountNames: settings.ownAccountNames });
+  if (byFormat) return byFormat;
+  const connected = (["ABA", "ACLEDA"] as const).filter((b) => settings.groups[b] !== undefined);
+  return connected.length === 1 ? connected[0] : undefined;
+}
+
 export function describeOutcome(bank: Bank, outcome: IngestOutcome): string {
   switch (outcome.kind) {
     case "recorded": {
       const t = outcome.transaction;
-      const kind = t.type === "TRANSFER" ? "transfer between your own accounts (not income)" : "payment";
-      return `✅ Recorded ${bank} ${kind} <b>#${t.id}</b>: ${formatMoney(t.amountMinor, t.currency)}`;
+      const amount = money(t.amountMinor, t.currency);
+      if (t.type === "TRANSFER") return `✅ <b>Recorded #${t.id}</b> · ${bank} · ${amount}\nOwn-account transfer, not counted as income.`;
+      return `✅ <b>Payment recorded #${t.id}</b> · ${bank} · ${amount}`;
     }
     case "duplicate":
-      return `ℹ️ Already recorded as <b>#${outcome.existingId}</b>. Nothing was added.`;
+      return `Already recorded as <b>#${outcome.existingId}</b>. Nothing was added.`;
     case "unrecognized":
-      return `⚠️ Not counted: ${escapeHtml(outcome.reason)}. It is waiting in /review.`;
+      return `⚠️ <b>Not counted</b>\nReason: ${escapeHtml(outcome.reason)}\nIt's waiting in /review.`;
   }
 }

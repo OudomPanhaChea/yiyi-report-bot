@@ -40,7 +40,7 @@ export function isPrivate(ctx: Context): boolean {
 export function shopPicker(shops: readonly Shop[], prefix = "shop"): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   shops.forEach((shop, i) => {
-    keyboard.text(`🏪 ${shop.name}`, `${prefix}:${shop.id}`);
+    keyboard.text(shop.name, `${prefix}:${shop.id}`);
     if (i % 2 === 1) keyboard.row();
   });
   return keyboard;
@@ -61,12 +61,13 @@ export async function resolveShop(ctx: Context, deps: BotDeps): Promise<Shop | u
     const { shop, choices } = await currentShop(repo, config, userId);
     if (shop) return shop;
     if (choices.length > 1) {
-      await ctx.reply("Which shop? Pick one, then send the command again.", { reply_markup: shopPicker(choices) });
+      await ctx.reply("Choose a shop, then send the command again.", { reply_markup: shopPicker(choices) });
     } else {
       await ctx.reply(
         isBotOwner(config, userId)
-          ? "There are no shops yet. Create one with /newshop Shop name"
+          ? "No shops yet. Create one with <code>/newshop Shop name</code>"
           : "You don't have a shop yet. Ask the bot owner for an invite link.",
+        HTML,
       );
     }
     return undefined;
@@ -74,7 +75,7 @@ export async function resolveShop(ctx: Context, deps: BotDeps): Promise<Shop | u
 
   const found = await findShopForGroup(repo, ctx.chat.id);
   if (!found) {
-    if (await isKnownUser(repo, config, userId)) await ctx.reply("This group isn't connected to a shop yet. Send /setup here.");
+    if (await isKnownUser(repo, config, userId)) await ctx.reply("This group isn't connected to a shop yet. Send /setup to connect it.");
     return undefined;
   }
   if (!(await canManageShop(repo, config, userId, found.shopId))) return undefined;
@@ -84,7 +85,7 @@ export async function resolveShop(ctx: Context, deps: BotDeps): Promise<Shop | u
 /** For buttons that carry a shop ID: true only if the person tapping may manage that shop. */
 export async function authorizeCallback(ctx: Context, deps: BotDeps, shopId: number): Promise<boolean> {
   if (await canManageShop(deps.repo, deps.config, ctx.from?.id, shopId)) return true;
-  await ctx.answerCallbackQuery({ text: "Only this shop's owner can do that.", show_alert: true });
+  await ctx.answerCallbackQuery({ text: "Only the shop owner can do this.", show_alert: true });
   return false;
 }
 

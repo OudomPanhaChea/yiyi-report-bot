@@ -16,8 +16,10 @@ import { escapeHtml } from "../../shared/utils.ts";
 import { parseBank, tokens } from "../commands/args.ts";
 import { authorizeCallback, commandArgs, HTML, isPrivate, resolveShop, type BotDeps } from "../context.ts";
 import { formatTransactionLine } from "../formatters/transaction.formatter.ts";
-import { moneyInline } from "../formatters/money.ts";
+import { exampleDates } from "../commands/list.ts";
+import { moneyNonZero, plural } from "../formatters/money.ts";
 import { formatReport, reportCallback, reportKeyboard } from "../formatters/report.formatter.ts";
+import { catchUpReviews } from "./notifications.ts";
 
 const MAX_RANGE_DAYS = 366;
 
@@ -27,6 +29,7 @@ export function registerReportHandlers(bot: Bot, deps: BotDeps): void {
   const todayDate = () => today(deps.now());
 
   async function sendReport(ctx: Context, shop: Shop, period: Period, bank: Bank | undefined, edit = false): Promise<void> {
+    await catchUpReviews(ctx.api, repo, shop.id);
     const report = await buildReport(repo, shop.id, period, bank, todayDate());
     const keyboard = reportKeyboard(report, shop.id, todayDate());
     const options = { ...HTML, ...(keyboard ? { reply_markup: keyboard } : {}) };
@@ -67,13 +70,15 @@ export function registerReportHandlers(bot: Bot, deps: BotDeps): void {
     if (!shop) return;
     const args = commandArgs(ctx);
     if (!args) {
-      await ctx.reply("📊 <b>Which report?</b>\nOr type e.g. <code>/report 2026-12-05</code>, <code>/report 2026-11</code>, " +
-        "<code>/report 2026-12-01 2026-12-15 aba</code>", { ...HTML, reply_markup: reportMenu(shop.id, todayDate()) });
+      await ctx.reply(`📊 <b>Reports</b> · ${escapeHtml(shop.name)}\nChoose a period, or type one:\n${reportExamples("report", todayDate())}`, {
+        ...HTML,
+        reply_markup: reportMenu(shop.id, todayDate()),
+      });
       return;
     }
     const parsed = parseReportArgs(args, todayDate());
     if ("error" in parsed) {
-      await ctx.reply(`${parsed.error}\nExamples: <code>/report 2026-12-05</code> · <code>/report 2026-11</code> · <code>/report 2026</code> · <code>/report 2026-12-01 2026-12-15 acleda</code>`, HTML);
+      await ctx.reply(`⚠️ ${parsed.error}\n\n${reportExamples("report", todayDate())}`, HTML);
       return;
     }
     await sendReport(ctx, shop, parsed.period, parsed.bank);
@@ -82,17 +87,18 @@ export function registerReportHandlers(bot: Bot, deps: BotDeps): void {
   bot.command("summary", async (ctx) => {
     const shop = await resolveShop(ctx, deps);
     if (!shop) return;
+    await catchUpReviews(ctx.api, repo, shop.id);
     const now = todayDate();
-    const lines = [`📈 <b>SUMMARY</b> · 🏪 ${escapeHtml(shop.name)}`, longDate(now), ""];
+    const lines = [`📈 <b>Summary</b>`, `${escapeHtml(shop.name)} · ${longDate(now)}`, ""];
     for (const [label, kind] of [["Today", "day"], ["This week", "week"], ["This month", "month"], ["This year", "year"]] as const) {
       const period = periodFor(kind, now);
       const f = figuresFrom(await repo.totals({ shopId: shop.id, from: period.from, to: now }));
       const count = paymentCount(f);
-      lines.push(`<b>${label}</b> · ${count} payment${count === 1 ? "" : "s"}`, moneyInline(f.net), "");
+      lines.push(`<b>${label}</b> · ${plural(count, "payment")}`, moneyNonZero(f.net, "No income yet"), "");
     }
     const open = (await repo.listOpenUnrecognized(shop.id, 1)).total;
-    if (open > 0) lines.push(`⚠️ ${open} not counted yet: /review`);
-    lines.push("<i>Net income (after refunds).</i>");
+    lines.push("<i>Net income, after refunds.</i>");
+    if (open > 0) lines.push("", `⚠️ ${plural(open, "notification")} not counted yet · /review`);
     await ctx.reply(lines.join("\n"), { ...HTML, reply_markup: reportMenu(shop.id, now) });
   });
 
@@ -107,14 +113,14 @@ export function registerReportHandlers(bot: Bot, deps: BotDeps): void {
     }
     const list = await repo.listTransactions({ shopId: shop.id, from: "2000-01-01", to: todayDate(), ...(bank ? { bank } : {}), order: "desc", limit });
     if (list.length === 0) {
-      await ctx.reply("No transactions yet.");
+      await ctx.reply(bank ? `No ${bank} transactions yet.` : "No transactions yet.");
       return;
     }
     const fullNames = isPrivate(ctx);
     await ctx.reply(
-      `🧾 <b>Latest ${list.length} transaction${list.length === 1 ? "" : "s"}</b>${bank ? ` · ${bank}` : ""} · 🏪 ${escapeHtml(shop.name)}\n\n` +
+      `🧾 <b>Latest transactions</b>${bank ? ` · ${bank} only` : ""}\n${escapeHtml(shop.name)} · last ${list.length}\n\n` +
         list.map((t) => formatTransactionLine(t, { fullNames })).join("\n\n") +
-        "\n\n<i>Details or corrections: /adjust #number</i>",
+        "\n\n<i>To see or fix one, send /adjust #number</i>",
       HTML,
     );
   });
@@ -134,7 +140,19 @@ function reportMenu(shopId: number, todayDate: string): InlineKeyboard {
     .text("This month", reportCallback(shopId, month, undefined))
     .text("Last month", reportCallback(shopId, shiftPeriod(month, -1), undefined))
     .row()
-    .text("This year", reportCallback(shopId, periodFor("year", todayDate), undefined));
+    .text("This year", reportCallback(shopId, periodFor("year", todayDate), undefined))
+    .text("Last year", reportCallback(shopId, shiftPeriod(periodFor("year", todayDate), -1), undefined));
+}
+
+/** The examples shown under the /report and /export menus, built from today's date. */
+export function reportExamples(command: "report" | "export", todayDate: string): string {
+  const ex = exampleDates(todayDate);
+  return [
+    `<code>/${command} ${ex.day}</code> – one day`,
+    `<code>/${command} ${ex.month}</code> – a month`,
+    `<code>/${command} ${ex.year}</code> – a year`,
+    `<code>/${command} ${ex.rangeFrom} ${ex.rangeTo} aba</code> – any dates, one bank`,
+  ].join("\n");
 }
 
 /** "2026-12-05" · "2026-12" · "2026" · "2026-12-01 2026-12-15" · "yesterday", each optionally with "aba"/"acleda". */
@@ -160,7 +178,7 @@ export function parseReportArgs(args: string, todayDate: string): { period: Peri
     period = { kind: "range", from, to };
   }
   if (dates.length > 2) return { error: "Give at most two dates." };
-  if (!period) return { error: "Which period?" };
+  if (!period) return { error: "Please give a date, month or year." };
   if (period.from > todayDate) return { error: "That period is in the future." };
   return { period, bank };
 }

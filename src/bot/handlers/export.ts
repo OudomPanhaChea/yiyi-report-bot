@@ -4,13 +4,9 @@ import { daysInclusive, isValidDate, minDate, periodFor, shiftPeriod, today, typ
 import type { Bank, Shop } from "../../shared/types.ts";
 import { escapeHtml, log } from "../../shared/utils.ts";
 import { authorizeCallback, bestEffort, commandArgs, HTML, isPrivate, resolveShop, type BotDeps } from "../context.ts";
-import { moneyInline } from "../formatters/money.ts";
+import { moneyNonZero, plural } from "../formatters/money.ts";
 import { exportCallback } from "../formatters/report.formatter.ts";
-import { parseReportArgs } from "./reports.ts";
-
-const EXAMPLES =
-  "<code>/export 2026-12-20</code> (one day)\n<code>/export 2026-11</code> (a month)\n<code>/export 2026</code> (a year)\n" +
-  "<code>/export 2026-12-01 2026-12-15 aba</code> (any dates, one bank)";
+import { parseReportArgs, reportExamples } from "./reports.ts";
 
 /** /export: the income report as an Excel file. Owner-only, like every report. */
 export function registerExportHandlers(bot: Bot, deps: BotDeps): void {
@@ -21,7 +17,7 @@ export function registerExportHandlers(bot: Bot, deps: BotDeps): void {
     if (!shop) return;
     const args = commandArgs(ctx);
     if (!args) {
-      await ctx.reply(`📥 <b>Excel export</b> · 🏪 ${escapeHtml(shop.name)}\nWhich period? Or type:\n${EXAMPLES}`, {
+      await ctx.reply(`📥 <b>Excel report</b> · ${escapeHtml(shop.name)}\nChoose a period, or type one:\n${reportExamples("export", todayDate())}`, {
         ...HTML,
         reply_markup: exportMenu(shop.id, todayDate()),
       });
@@ -29,7 +25,7 @@ export function registerExportHandlers(bot: Bot, deps: BotDeps): void {
     }
     const parsed = parseReportArgs(args, todayDate());
     if ("error" in parsed) {
-      await ctx.reply(`${parsed.error}\n\n${EXAMPLES}`, HTML);
+      await ctx.reply(`⚠️ ${parsed.error}\n\n${reportExamples("export", todayDate())}`, HTML);
       return;
     }
     await startExport(ctx, deps, shop, parsed.period, parsed.bank);
@@ -41,7 +37,7 @@ export function registerExportHandlers(bot: Bot, deps: BotDeps): void {
     const shop = await deps.repo.getShop(shopId);
     const period = shop ? periodFromButton(ctx.match[2] as PeriodKind, ctx.match[3]!, ctx.match[4]!, todayDate()) : undefined;
     if (!shop || !period) return void (await ctx.answerCallbackQuery());
-    await ctx.answerCallbackQuery({ text: "Preparing your Excel file…" });
+    await ctx.answerCallbackQuery({ text: "Preparing Excel file…" });
     const bank = ctx.match[5] === "ALL" ? undefined : (ctx.match[5] as Bank);
     await startExport(ctx, deps, shop, period, bank);
   });
@@ -65,7 +61,7 @@ async function startExport(ctx: Context, deps: BotDeps, shop: Shop, period: Peri
   const periodText = describePeriod(period, minDate(period.to, todayDate), bank);
   const fullNames = isPrivate(ctx);
   const api = ctx.api;
-  const waiting = await ctx.reply(`⏳ Preparing your Excel file…\n🏪 ${escapeHtml(shop.name)} · ${escapeHtml(periodText)}`, HTML);
+  const waiting = await ctx.reply(`⏳ Preparing Excel file…\n${escapeHtml(shop.name)} · ${escapeHtml(periodText)}`, HTML);
   const finish = (text: string) => bestEffort("export_notice", () => api.editMessageText(chatId, waiting.message_id, text, HTML));
 
   deps.defer("export", async () => {
@@ -73,18 +69,18 @@ async function startExport(ctx: Context, deps: BotDeps, shop: Shop, period: Peri
     try {
       result = await buildExport(deps.repo, { shop, period, bank, todayDate, now: deps.now(), fullNames });
     } catch (error) {
-      await finish("Sorry, the Excel file could not be made. Please try again, or export a shorter period.");
+      await finish("⚠️ The Excel file couldn't be made. Please try again, or choose a shorter period.");
       throw error;
     }
-    if (result.kind === "empty") return void (await finish(`No transactions in ${escapeHtml(periodText)}, so there is nothing to export.`));
+    if (result.kind === "empty") return void (await finish(`No transactions in ${escapeHtml(periodText)}, so there's nothing to export.`));
     if (result.kind === "too_big") {
-      return void (await finish(`That period has more than ${MAX_EXPORT_ROWS.toLocaleString("en-US")} transactions. Please export a shorter period.`));
+      return void (await finish(`⚠️ That period has more than ${MAX_EXPORT_ROWS.toLocaleString("en-US")} transactions. Please choose a shorter period.`));
     }
     const count = result.transactionCount;
     await api.sendDocument(chatId, new InputFile(result.bytes, result.filename), {
       caption:
-        `📥 <b>Income report</b> · 🏪 ${escapeHtml(shop.name)}\n${escapeHtml(periodText)}\n` +
-        `Net income: ${moneyInline(result.net)}\n${count} transaction${count === 1 ? "" : "s"}` +
+        `📥 <b>Income report</b>\n${escapeHtml(shop.name)} · ${escapeHtml(periodText)}\n\n` +
+        `Net income: <b>${moneyNonZero(result.net, "0")}</b>\n${plural(count, "transaction")}` +
         (fullNames ? "" : "\n<i>Customer names are shortened in groups.</i>"),
       ...HTML,
     });

@@ -6,8 +6,8 @@ export type GroupRole = Bank | "REPORT";
 
 export interface ShopSettings {
   groups: Partial<Record<GroupRole, number>>;
-  /** Telegram user ID of each bank's notification bot, remembered from its first valid notification. */
-  bankBots: Partial<Record<Bank, number>>;
+  /** Telegram user IDs of the bots that have posted payments in each bank group (a bank may use several). */
+  bankBots: Record<Bank, number[]>;
   /** Names of the owner's own accounts: money from these is a transfer, not income. */
   ownAccountNames: string[];
   weeklyReport: boolean;
@@ -41,14 +41,14 @@ function toNames(value: string | undefined): string[] {
 export async function loadSettings(repo: Repository, shopId: number): Promise<ShopSettings> {
   const raw = await repo.getSettings(shopId);
   const groups: ShopSettings["groups"] = {};
-  const bankBots: ShopSettings["bankBots"] = {};
+  const bankBots: ShopSettings["bankBots"] = { ABA: [], ACLEDA: [] };
   for (const role of ROLES) {
     const id = toId(raw[KEYS.group(role)]);
     if (id !== undefined) groups[role] = id;
   }
   for (const bank of ["ABA", "ACLEDA"] as const) {
-    const id = toId(raw[KEYS.bankBot(bank)]);
-    if (id !== undefined) bankBots[bank] = id;
+    // Stored as "123" (older versions) or "123,456".
+    bankBots[bank] = (raw[KEYS.bankBot(bank)] ?? "").split(",").flatMap((part) => toId(part.trim()) ?? []);
   }
   return {
     groups,
@@ -119,9 +119,11 @@ export async function disconnectGroup(repo: Repository, shopId: number, chatId: 
   await repo.saveSettings(shopId, changes, userId, "disconnect group");
 }
 
-/** Remembers the bank's notification bot ("trust on first use"). */
+/** Adds a bot to the bank group's list of bots that post payments. */
 export async function rememberBankBot(repo: Repository, shopId: number, bank: Bank, botUserId: number): Promise<void> {
-  await repo.saveSettings(shopId, { [KEYS.bankBot(bank)]: String(botUserId) }, null, `first valid ${bank} notification`);
+  const known = (await loadSettings(repo, shopId)).bankBots[bank];
+  if (known.includes(botUserId)) return;
+  await repo.saveSettings(shopId, { [KEYS.bankBot(bank)]: [...known, botUserId].join(",") }, null, `new ${bank} payment bot`);
 }
 
 /** Telegram gives a group a new ID when it is upgraded to a supergroup; follow it. */
