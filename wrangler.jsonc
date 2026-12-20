@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "yiyi-report-bot",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+
+  // Nightly reports at 23:59 Phnom Penh time (16:59 UTC), retried at 00:15 and 00:45.
+  // Keep in sync with CRONS_UTC in src/scheduled.ts (a test checks this).
+  "triggers": { "crons": ["59 16 * * *", "15,45 17 * * *"] },
+
+  // Secrets (bot token, webhook secret, bot owner IDs) are NOT stored here.
+  // Local dev: copy .dev.vars.example to .dev.vars. Production: `wrangler secret put NAME`.
+  // Everything else is configured from Telegram (/setup, /settings) and kept in D1.
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "shop-income",
+      // Replace with the ID printed by `npx wrangler d1 create shop-income` (Stage 11).
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "src/database/migrations"
+    }
+  ]
+}

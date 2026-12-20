@@ -1,0 +1,34 @@
+{
+  "name": "yiyi-report-bot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Telegram bot that tracks shop income from ABA and ACLEDA payment notifications",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "setup:cloudflare": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/setup-cloudflare.ts",
+    "webhook:info": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/setup-cloudflare.ts info",
+    "db:migrate": "wrangler d1 migrations apply shop-income --remote",
+    "logs": "wrangler tail",
+    "start:node": "node --env-file-if-exists=.env --experimental-strip-types --disable-warning=ExperimentalWarning src/server.ts",
+    "typecheck": "tsc",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check": "npm run typecheck && npm test"
+  },
+  "dependencies": {
+    "grammy": "^1.48.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.0"
+  }
+}

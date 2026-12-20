@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+
+# Secrets — never commit these
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+secrets.json
+
+# Wrangler local state (local D1 database lives here)
+.wrangler/
+
+# VPS / SQLite data and backups
+data/
+backups/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+
+# Generated files
+*.xlsx
+coverage/
+dist/
+*.log

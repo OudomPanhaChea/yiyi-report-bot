@@ -1,0 +1,18 @@
+# Local development with `npm run dev` (Wrangler).
+# Copy this file to .dev.vars and fill in your own values. .dev.vars is git-ignored.
+# For production, set the same names with `npx wrangler secret put NAME` instead.
+#
+# Only these three settings live here. Everything else (shops, shop owners, which group is
+# ABA, ACLEDA or reports, report options) is set from Telegram with commands.
+
+# From @BotFather. Never paste it into chat or commit it.
+TELEGRAM_BOT_TOKEN=
+
+# Any random 16-256 chars (A-Z a-z 0-9 _ -). Generate one with:
+#   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+TELEGRAM_WEBHOOK_SECRET=
+
+# The BOT OWNER: your Telegram user ID (comma-separated for more than one).
+# The bot owner creates shops (/newshop) and invites each shop's owner with a link.
+# Don't know your ID? Leave empty, deploy, send /start to the bot: it replies with your ID.
+BOT_OWNER_IDS=
